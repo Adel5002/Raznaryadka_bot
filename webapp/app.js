@@ -10,9 +10,21 @@ const SEP = '━━━━━━━━━━━━━';
 const OBJ_SEP = '━━━━━━━━━━━━━━━━'; // между объектами — чуть длиннее (как OBJ_SEP в bot/textfmt.py)
 const WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
 const ABSENT = ['bs', 'otpusk', 'mezhvahta'];
-const ABSENT_TITLE = { bs: 'БС', otpusk: 'ОТПУСК', mezhvahta: 'МЕЖВАХТА' };
-// «Выходной» — не статус в штатке, а отметка только в этой разнарядке (на её дату)
-const DAYOFF_TITLE = 'ВЫХОДНОЙ';
+// «Выходной» у рабочих — не статус в штатке, а отметка только в этой разнарядке (на её дату)
+// Статус ИТР (мастера) на дату разнарядки — как ITR_STATUSES в bot/utils.py
+const ITR_STATUSES = [['work', 'На работе'], ['dayoff', 'Выходной'], ['otpusk', 'Отпуск'], ['bs', 'БС'],
+  ['mezhvahta', 'Межвахта'], ['sick', 'Больничный'], ['trip', 'Командировка']];
+const ITR_LABEL = Object.fromEntries(ITR_STATUSES);
+// Блоки отсутствующих в тексте — в этом порядке (как ABSENT_HEADERS в bot/textfmt.py)
+const OFF_BLOCKS = [['bs', 'БС'], ['otpusk', 'ОТПУСК'], ['mezhvahta', 'МЕЖВАХТА'], ['dayoff', 'ВЫХОДНОЙ'],
+  ['sick', 'БОЛЬНИЧНЫЙ'], ['trip', 'КОМАНДИРОВКА']];
+const ITR_MARK = '(ИТР)';
+const itrOn = (d) => d.itr_status === 'work';
+/** Статус ИТР из сохранённых данных; старые разнарядки знали только «выходит / не выходит». */
+function itrStatusOf(data) {
+  if (ITR_LABEL[data.itr_status]) return data.itr_status;
+  return data.itr_on_work === false ? 'dayoff' : 'work';
+}
 const UNITS = ['м', 'шт', 'м²', 'м³', 'п.м.', 'т', 'кг', 'компл.', 'л', 'слои'];
 const TECH = ['JCB', 'Автокран', 'Самосвал', 'Манипулятор', 'Экскаватор', 'Погрузчик', 'Бетононасос', 'Миксер'];
 const NOTE_PRESET = 'возможна ротация людей между объектами для оптимизации работ';
@@ -311,12 +323,16 @@ function draftFrom(data, { id = null, date = null } = {}) {
   const dayoff = d === data.date ? cleanDayoff(data.dayoff) : [];
   const off = new Set(dayoff);
   objects.forEach((o) => o.plans.forEach((p) => { p.crew = p.crew.filter((pid) => !off.has(pid)); }));
+  // статус ИТР: на ту же дату — как был; на другую дату выходной не переносим (он на один день),
+  // а отпуск / БС / больничный и т.п. обычно длятся дольше — переносим
+  let itr = itrStatusOf(data);
+  if (d !== data.date && itr === 'dayoff') itr = 'work';
   const draft = {
     v: 1, id, date: d,
     // дата отправленной разнарядки, которую правим: если дату сменить — она «переедет»
     orig_date: id ? (data.orig_date || date || data.date) : null,
     master: data.master || S.boot.me.master_name || '',
-    itr_on_work: data.itr_on_work !== false,
+    itr_status: itr,
     objects: objects.length ? objects : [emptyObject()],
     absent,
     dayoff,
@@ -338,7 +354,7 @@ function dayoffShown(d) { return cleanDayoff(d.dayoff); }
 
 function newDraft() {
   const absent = (S.boot.absent_by_me || []).filter((id) => isAbsent(S.emp.get(id))).map((id) => ({ id }));
-  return { v: 1, id: null, orig_date: null, date: S.boot.default_date, master: S.boot.me.master_name || '', itr_on_work: true, objects: [emptyObject()], absent, dayoff: [], note: '' };
+  return { v: 1, id: null, orig_date: null, date: S.boot.default_date, master: S.boot.me.master_name || '', itr_status: 'work', objects: [emptyObject()], absent, dayoff: [], note: '' };
 }
 function hasContent(d) {
   return !!(d && (d.note.trim() || d.objects.some((o) => o.short || o.plans.some((p) => p.crew.length || p.tech.length || p.works.some((w) => w.name.trim())))));
@@ -360,7 +376,7 @@ function workLine(w) {
 function totalsLine(d) {
   const n = crewIds(d).size;
   let s = `${n} ${plural(n, 'монтажник', 'монтажника', 'монтажников')}`;
-  if (d.itr_on_work) s += `, 1 ИТР (${d.master.trim() || '—'})`;
+  if (itrOn(d)) s += `, 1 ИТР (${d.master.trim() || '—'})`;
   return s;
 }
 function textHtml(text) {
@@ -383,13 +399,15 @@ function buildText(d) {
     });
   });
   L.push(SEP, 'ИТОГО НА РАБОТЕ:', totalsLine(d));
-  const shown = absentShown(d);
-  ABSENT.forEach((st) => {
-    const names = shown.filter((a) => S.emp.get(a.id).status === st).map((a) => empName(a.id));
-    if (names.length) { L.push('', `${ABSENT_TITLE[st]}:`); names.forEach((n) => L.push('-' + n)); }
+  // кто не на работе: ИТР со своим статусом (первым в блоке), БС/отпуск/межвахта из штатки, выходные
+  const offBy = {};
+  const add = (st, name) => { (offBy[st] = offBy[st] || []).push(name); };
+  if (!itrOn(d)) add(d.itr_status, `${d.master.trim() || 'Мастер'} ${ITR_MARK}`);
+  absentShown(d).forEach((a) => add(S.emp.get(a.id).status, empName(a.id)));
+  dayoffShown(d).forEach((id) => add('dayoff', empName(id)));
+  OFF_BLOCKS.forEach(([st, title]) => {
+    if (offBy[st]) { L.push('', `${title}:`); offBy[st].forEach((n) => L.push('-' + n)); }
   });
-  const off = dayoffShown(d);
-  if (off.length) { L.push('', `${DAYOFF_TITLE}:`); off.forEach((id) => L.push('-' + empName(id))); }
   if (d.note.trim()) L.push('', 'ПРИМЕЧАНИЕ:', d.note.trim());
   return L.join('\n');
 }
@@ -590,10 +608,10 @@ function viewEditor() {
     <button class="btn btn-secondary wide" data-act="add-object" style="margin-bottom:12px">＋ Добавить объект</button>
 
     <div class="card">
-      <label class="switch-row">
-        <span class="txt"><b>ИТР выходит на работу</b><div class="hint">${esc(d.master.trim() || 'мастер')} — ${d.itr_on_work ? 'выходит' : 'не выходит'}</div></span>
-        <span class="switch"><input type="checkbox" id="f-itr" ${d.itr_on_work ? 'checked' : ''}><span class="sl"></span></span>
-      </label>
+      <b>ИТР — ${esc(d.master.trim() || 'мастер')}</b>
+      <div class="hint">${itrOn(d) ? 'Выходит на работу. Если нет — выберите почему.'
+    : `Не выходит — в тексте и в сводке будет в блоке «${esc(OFF_BLOCKS.find(([st]) => st === d.itr_status)[1])}».`}</div>
+      <div class="chips itr-chips" style="margin-top:8px">${ITR_STATUSES.map(([st, l]) => `<button class="chip ${d.itr_status === st ? 'on' : ''}" data-act="itr" data-st="${st}">${esc(l)}</button>`).join('')}</div>
     </div>
 
     <div class="card">
@@ -622,7 +640,7 @@ function viewEditor() {
 
 function totalsHtml(d) {
   const n = crewIds(d).size;
-  return `<div class="num">${n}</div><div class="t-txt"><b>${plural(n, 'монтажник', 'монтажника', 'монтажников')} на работе</b><div class="hint">${d.itr_on_work ? '+ 1 ИТР (' + esc(d.master.trim() || 'мастер') + ')' : 'ИТР не выходит'}</div></div>`;
+  return `<div class="num">${n}</div><div class="t-txt"><b>${plural(n, 'монтажник', 'монтажника', 'монтажников')} на работе</b><div class="hint">${itrOn(d) ? '+ 1 ИТР (' + esc(d.master.trim() || 'мастер') + ')' : 'ИТР: ' + esc(ITR_LABEL[d.itr_status])}</div></div>`;
 }
 
 function viewObject(o, oi) {
@@ -777,7 +795,7 @@ function viewSummary() {
         <div class="stat"><div class="v">${sm.itr}</div><div class="k">ИТР</div></div></div>
       ${sm.missing.length ? `<div class="warn-box" style="margin:0 0 12px">Ещё не сдали: <b>${esc(sm.missing.join(', '))}</b></div>` : ''}
       ${sm.dispatches.length ? `<div class="list">${sm.dispatches.map((d) => `<button class="list-item" data-act="sum-open" data-id="${d.id}">
-        <div class="li-body"><div class="li-main"><b>${esc(d.master_name)}</b>${d.itr_on_work ? '' : ' <span class="status st-bs">ИТР не выходит</span>'}</div>
+        <div class="li-body"><div class="li-main"><b>${esc(d.master_name)}</b>${d.itr_on_work ? '' : ` <span class="status st-${esc(d.itr_status || 'off')}">ИТР: ${esc(d.itr_label || 'не выходит')}</span>`}</div>
         <div class="li-sub">${esc(d.objects.join(' / ') || '—')} · ${d.workers} чел. · ${esc(d.updated_at.slice(11, 16))}</div></div><span class="chev">›</span></button>`).join('')}</div>
         <button class="btn btn-primary wide big" data-act="sum-send" style="margin-top:12px">📊 Свести в Excel → в чат</button>
         <button class="btn btn-secondary wide big" data-act="sum-text" style="margin-top:8px">📝 Свести текстом → в чат</button>`
@@ -1275,7 +1293,7 @@ function setDraftDate(iso) {
 }
 function clearDraftContent() {
   S.undo = JSON.parse(JSON.stringify(S.draft));
-  S.draft.objects = [emptyObject()]; S.draft.note = ''; S.draft.itr_on_work = true; S.draft.dayoff = [];
+  S.draft.objects = [emptyObject()]; S.draft.note = ''; S.draft.itr_status = 'work'; S.draft.dayoff = [];
   S.offerClear = false;
   haptic('success'); changed(true); window.scrollTo(0, 0);
 }
@@ -1308,7 +1326,7 @@ async function submit() {
 
   const text = buildText(d);
   const data = {
-    date: d.date, master: d.master.trim(), itr_on_work: d.itr_on_work, note: d.note,
+    date: d.date, master: d.master.trim(), itr_status: d.itr_status, itr_on_work: itrOn(d), note: d.note,
     absent: absentShown(d).map((a) => ({ id: a.id })),
     dayoff: dayoffShown(d).map((id) => ({ id, name: empName(id) })),
     objects: d.objects.map((o) => ({
@@ -1394,7 +1412,7 @@ const ACTIONS = {
   'undo-clear': () => {
     const u = S.undo; if (!u || !S.draft) return;
     S.undo = null;
-    S.draft.objects = u.objects; S.draft.note = u.note; S.draft.itr_on_work = u.itr_on_work; S.draft.dayoff = u.dayoff || [];
+    S.draft.objects = u.objects; S.draft.note = u.note; S.draft.itr_status = u.itr_status || 'work'; S.draft.dayoff = u.dayoff || [];
     changed(true); toast('Вернул как было');
   },
   'undo-hide': () => { S.undo = null; render(); },
@@ -1462,6 +1480,10 @@ const ACTIONS = {
   'tech-del': (el) => { S.draft.objects[idx(el, 'o')].plans[idx(el, 'p')].tech.splice(idx(el, 'i'), 1); changed(true); },
   'absent-add': () => openAbsentPicker(),
   'absent-edit': (el) => openAbsentEdit(Number(el.dataset.id)),
+  itr: (el) => {
+    if (!S.draft || !ITR_LABEL[el.dataset.st] || S.draft.itr_status === el.dataset.st) return;
+    S.draft.itr_status = el.dataset.st; haptic('select'); changed(true);
+  },
   'dayoff-del': (el) => { setDayoff(Number(el.dataset.id), false); changed(true); },
   'note-preset': () => { S.draft.note = NOTE_PRESET; changed(true); },
   'sugg-pick': (el) => {
@@ -1561,7 +1583,6 @@ document.addEventListener('input', (ev) => {
 document.addEventListener('change', (ev) => {
   const el = ev.target;
   if (el.id === 'f-date') { setDraftDate(el.value); return; }
-  if (el.id === 'f-itr') { S.draft.itr_on_work = el.checked; haptic('select'); changed(true); return; }
   if (el.id === 'f-sumdate') { if (el.value) { S.summaryDate = el.value; S.summary = null; render(); loadSummary(); } return; }
   if (el.tagName === 'SELECT' && el.dataset.bind && S.draft) {
     setPath(S.draft, el.dataset.bind, el.value); el.classList.remove('need'); changed(false);

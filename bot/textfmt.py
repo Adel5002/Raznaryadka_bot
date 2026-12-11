@@ -15,7 +15,8 @@ OBJ_SEP = "━" * 16      # между объектами — чуть длин�
 HEADER = "РАЗНАРЯДКА:"
 TOTALS = "ИТОГО НА РАБОТЕ:"
 NOTE = "ПРИМЕЧАНИЕ:"
-ABSENT_HEADERS = ("БС:", "ОТПУСК:", "МЕЖВАХТА:", "ВЫХОДНОЙ:")
+ABSENT_HEADERS = ("БС:", "ОТПУСК:", "МЕЖВАХТА:", "ВЫХОДНОЙ:", "БОЛЬНИЧНЫЙ:", "КОМАНДИРОВКА:")
+ITR_MARK = "(ИТР)"      # «-Гедаев У. (ИТР)» — мастер со статусом; в сводке такие строки идут первыми в блоке
 OBJ_PREFIX = "Объект:"
 CHUNK = 3800            # Telegram режет на 4096 символах — берём с запасом
 
@@ -38,7 +39,7 @@ def normalize(text: str) -> str:
 
 
 def split_absent(text: str) -> tuple[str, dict[str, list[str]]]:
-    """Вырезает блоки БС / ОТПУСК / МЕЖВАХТА (они идут после «ИТОГО», до «ПРИМЕЧАНИЕ»)."""
+    """Вырезает блоки БС / ОТПУСК / МЕЖВАХТА / ВЫХОДНОЙ и др. (они идут после «ИТОГО», до «ПРИМЕЧАНИЕ»)."""
     lines = text.split("\n")
     found: dict[str, list[str]] = {h: [] for h in ABSENT_HEADERS}
     try:
@@ -100,7 +101,8 @@ def merged_text(dispatches: list[dict]) -> str:
                 parts.append("")
             first = False
             parts.append(h)
-            parts += ["-" + name for name in absent[h]]
+            names = sorted(absent[h], key=lambda n: not n.endswith(ITR_MARK))  # ИТР — первыми
+            parts += ["-" + name for name in names]
     return "\n".join(parts)
 
 

@@ -30,7 +30,8 @@ from .notify import (
     send_text_to_user,
 )
 from .utils import (
-    ABSENT_STATUSES, STATUSES, day_totals, default_dispatch_date, norm_name, parse_date, short_code, today,
+    ABSENT_STATUSES, ITR_OFF_LEGACY, ITR_STATUSES, STATUS_WORK, STATUSES, day_totals, default_dispatch_date,
+    itr_label, itr_status, norm_name, parse_date, short_code, today,
 )
 
 log = logging.getLogger(__name__)
@@ -162,7 +163,8 @@ def dispatch_brief(d: dict) -> dict:
             workers.update(int(p["id"]) for p in plan.get("crew", []))
     return {
         "id": d["id"], "date": d["date"], "master_name": d["master_name"], "author_id": d["author_id"],
-        "objects": objs, "workers": len(workers), "itr_on_work": d["data"].get("itr_on_work", True),
+        "objects": objs, "workers": len(workers), "itr_on_work": itr_status(d["data"]) == STATUS_WORK,
+        "itr_status": itr_status(d["data"]), "itr_label": itr_label(d["data"]),
         "updated_at": d["updated_at"], "created_at": d["created_at"], "text": d["text"],
     }
 
@@ -178,6 +180,7 @@ async def bootstrap(request: web.Request) -> web.Response:
         "today": today().isoformat(),
         "default_date": default_dispatch_date().isoformat(),
         "statuses": STATUSES,
+        "itr_statuses": ITR_STATUSES,
     }
     log.info("Мини-апп открыт: %s, роль %s · %s", who(user), role, _s(request.headers.get("X-Client"), 200) or "клиент ?")
     if role not in ("admin", "master"):
@@ -297,10 +300,17 @@ async def _clean_dispatch(raw: dict) -> dict:
         seen_off.add(aid)
         dayoff.append({"id": aid, "name": e["full_name"]})
 
+    # Статус ИТР: «На работе» или почему не выходит (выходной, отпуск, БС…).
+    # Старый мини-апп (из кэша телефона) присылает только itr_on_work.
+    itr_st = raw.get("itr_status")
+    if itr_st not in ITR_STATUSES:
+        itr_st = STATUS_WORK if raw.get("itr_on_work", True) else ITR_OFF_LEGACY
+
     return {
         "date": d.isoformat(),
         "master": master,
-        "itr_on_work": bool(raw.get("itr_on_work", True)),
+        "itr_on_work": itr_st == STATUS_WORK,
+        "itr_status": itr_st,
         "objects": objects,
         "absent": absent,
         "dayoff": dayoff,
@@ -336,7 +346,7 @@ async def save_dispatch(request: web.Request) -> web.Response:
     brief = dispatch_brief(dispatch)
     log.info("Разнарядка #%s %s: %s, на %s, мастер «%s», объекты %s, людей %d, ИТР %s",
              dispatch["id"], "обновлена" if is_update else "создана", who(user), data["date"], data["master"],
-             "/".join(brief["objects"]) or "—", brief["workers"], "выходит" if data["itr_on_work"] else "нет")
+             "/".join(brief["objects"]) or "—", brief["workers"], itr_label(data).lower())
     result = {"dispatch": dispatch, "is_update": is_update}
     if req_id:
         _recent_saves[key] = result

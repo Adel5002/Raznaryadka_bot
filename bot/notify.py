@@ -17,7 +17,7 @@ from .config import ADMIN_ID
 from .db import db
 from .excel import build_summary, excel_filename
 from .runtime import rt
-from .utils import day_totals, fmt_date, norm_name, plural, surname
+from .utils import STATUS_WORK, day_totals, fmt_date, itr_label, itr_status, norm_name, plural, surname
 
 log = logging.getLogger(__name__)
 
@@ -59,7 +59,7 @@ async def notify_admin_dispatch(dispatch: dict, is_update: bool) -> None:
         all_for_date = await db.dispatches_for_date(date_s)
         names = ", ".join(surname(d["master_name"]) for d in all_for_date)
         verb = "обновил(а)" if is_update else "сделал(а)"
-        itr = "ИТР выходит" if dispatch["data"].get("itr_on_work", True) else "ИТР не выходит"
+        itr = "ИТР выходит" if itr_status(dispatch["data"]) == STATUS_WORK else f"ИТР: {itr_label(dispatch['data'])}"
 
         text = textfmt.normalize(dispatch["text"])
         if len(text) > 3000:

@@ -13,7 +13,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from .config import EXCEL_SUFFIX, FIXED_ITR
-from .utils import STATUSES, day_totals, dayoff_ids, fmt_date, is_driver, parse_date, surname
+from .utils import STATUS_WORK, STATUSES, day_totals, dayoff_ids, fmt_date, is_driver, itr_label, itr_status, parse_date, surname
 
 FONT = Font(name="Calibri", size=8)
 FONT_B = Font(name="Calibri", size=8, bold=True)
@@ -136,8 +136,8 @@ def _sheet_orders(ws, date_s: str, dispatches: list[dict], totals: dict) -> None
             for col in (2, 3, 4):
                 _merge(ws, col, obj_start, row - 1)
         master_label = f"Мастер\n{surname(d['master_name'])}"
-        if not data.get("itr_on_work", True):
-            master_label += "\n(не выходит)"
+        if itr_status(data) != STATUS_WORK:
+            master_label += f"\n({itr_label(data)})"
         _cell(ws, master_start, 1, master_label)
         _merge(ws, 1, master_start, row - 1)
 
@@ -179,11 +179,11 @@ def _sheet_people(ws, dispatches: list[dict], employees: list[dict]) -> None:
             s = obj.get("short", "")
             if s and s not in objs:
                 objs.append(s)
-        on_work = data.get("itr_on_work", True)
+        on_work = itr_status(data) == STATUS_WORK
         i += 1
         _cell(ws, row, 1, i)
         _cell(ws, row, 2, d["master_name"], FONT_B)
-        _cell(ws, row, 3, " / ".join(objs) if on_work else "Не выходит", fill=None if on_work else FILL_ABSENT)
+        _cell(ws, row, 3, " / ".join(objs) if on_work else itr_label(data), fill=None if on_work else FILL_ABSENT)
         row += 1
 
     # Рабочие: кто куда поставлен
@@ -228,7 +228,7 @@ def _sheet_people(ws, dispatches: list[dict], employees: list[dict]) -> None:
 
     row += 1
     legend = (
-        (FILL_ABSENT, "БС / Отпуск / Межвахта / Выходной / ИТР не выходит"),
+        (FILL_ABSENT, "БС / Отпуск / Межвахта / Выходной / Больничный / Командировка"),
         (FILL_FREE, "На работе, но нет ни в одной разнарядке"),
         (FILL_CONFLICT, "Стоит в разнарядках у разных мастеров"),
     )

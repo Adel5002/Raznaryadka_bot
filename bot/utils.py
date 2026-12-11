@@ -13,6 +13,32 @@ STATUSES: dict[str, str] = {
 }
 ABSENT_STATUSES = ("bs", "otpusk", "mezhvahta")
 
+# Статус ИТР (мастера) на дату разнарядки. Ставит сам мастер, когда не выходит.
+# Порядок = порядок кнопок в мини-аппе. Держать в синхроне с ITR_STATUSES в app.js.
+ITR_STATUSES: dict[str, str] = {
+    "work": "На работе",
+    "dayoff": "Выходной",
+    "otpusk": "Отпуск",
+    "bs": "БС",
+    "mezhvahta": "Межвахта",
+    "sick": "Больничный",
+    "trip": "Командировка",
+}
+ITR_OFF_LEGACY = "off"  # старые разнарядки: был только переключатель «выходит / не выходит»
+
+
+def itr_status(data: dict) -> str:
+    """Статус ИТР из данных разнарядки (со старыми разнарядками тоже)."""
+    st = data.get("itr_status")
+    if st in ITR_STATUSES:
+        return st
+    return STATUS_WORK if data.get("itr_on_work", True) else ITR_OFF_LEGACY
+
+
+def itr_label(data: dict) -> str:
+    st = itr_status(data)
+    return ITR_STATUSES.get(st, "Не выходит")
+
 
 def now() -> datetime:
     return datetime.now(TZ)
@@ -90,7 +116,7 @@ def day_totals(dispatches: list[dict], employees: list[dict]) -> dict:
     off = dayoff_ids(dispatches) - crew  # стоит в плане у другого мастера — значит, работает
     drivers = {int(e["id"]) for e in employees
                if is_driver(e.get("position")) and e.get("status") == STATUS_WORK and int(e["id"]) not in off}
-    masters_on = sum(1 for d in dispatches if d["data"].get("itr_on_work", True))
+    masters_on = sum(1 for d in dispatches if itr_status(d["data"]) == STATUS_WORK)
     return {
         "itr": masters_on + len(FIXED_ITR),
         "drivers": len(drivers),
