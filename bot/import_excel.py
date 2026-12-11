@@ -19,7 +19,7 @@ import openpyxl
 from .db import db
 from .utils import norm_name
 
-STATUS_WORDS = {"межвахта": "mezhvahta", "отпуск": "otpusk", "бс": "bs"}
+STATUS_WORDS = {"межвахта": "mezhvahta", "отпуск": "otpusk", "бс": "bs", "выходной": "dayoff"}
 CIPHER_RE = re.compile(r"^[A-ZА-Я0-9]+\.[0-9A-Z]+\.[0-9A-Z]+\.", re.I)
 
 

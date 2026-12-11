@@ -9,7 +9,7 @@ const $sheetRoot = document.getElementById('sheet-root');
 const SEP = '━━━━━━━━━━━━━';
 const OBJ_SEP = '━━━━━━━━━━━━━━━━'; // между объектами — чуть длиннее (как OBJ_SEP в bot/textfmt.py)
 const WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
-const ABSENT = ['bs', 'otpusk', 'mezhvahta'];
+const ABSENT = ['bs', 'otpusk', 'mezhvahta', 'dayoff']; // статусы в штатке (кроме «На работе»)
 // «Выходной» у рабочих — не статус в штатке, а отметка только в этой разнарядке (на её дату)
 // Статус ИТР (мастера) на дату разнарядки — как ITR_STATUSES в bot/utils.py
 const ITR_STATUSES = [['work', 'На работе'], ['dayoff', 'Выходной'], ['otpusk', 'Отпуск'], ['bs', 'БС'],
@@ -340,7 +340,7 @@ function draftFrom(data, { id = null, date = null } = {}) {
   };
   return { draft, removed };
 }
-/** Список выходных → id тех, кто есть в штатке и не в БС/отпуске/межвахте. */
+/** Список выходных → id тех, кто есть в штатке и не в БС/отпуске/межвахте/выходном по штатке. */
 function cleanDayoff(list) {
   const out = [];
   (list || []).forEach((x) => {
@@ -615,7 +615,7 @@ function viewEditor() {
     </div>
 
     <div class="card">
-      <div class="row" style="justify-content:space-between"><b>БС / Отпуск / Межвахта</b><button class="btn btn-ghost sm" data-act="absent-add">＋ Отметить</button></div>
+      <div class="row" style="justify-content:space-between"><b>БС / Отпуск / Межвахта / Выходной</b><button class="btn btn-ghost sm" data-act="absent-add">＋ Отметить</button></div>
       <div class="hint">Эти люди не могут стоять в плане, пока не вернёте им статус «На работе».</div>
       ${viewAbsent(d)}
     </div>
@@ -1404,7 +1404,7 @@ const ACTIONS = {
     await api('DELETE', `/api/draft?ts=${Date.now()}`, undefined, { retry: true }).catch(() => {});
   },
   'clear-draft': async () => {
-    if (!(await confirmBox('Очистить разнарядку и заполнить заново?\n\nУдалятся объекты, работы, люди и примечание. Дата, мастер и отметки БС/отпуск/межвахта останутся.'))) return;
+    if (!(await confirmBox('Очистить разнарядку и заполнить заново?\n\nУдалятся объекты, работы, люди и примечание. Дата, мастер и отметки БС/отпуск/межвахта/выходной останутся.'))) return;
     clearDraftContent();
   },
   'clear-now': () => clearDraftContent(),

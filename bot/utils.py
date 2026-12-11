@@ -10,8 +10,9 @@ STATUSES: dict[str, str] = {
     "bs": "БС",
     "otpusk": "Отпуск",
     "mezhvahta": "Межвахта",
+    "dayoff": "Выходной",  # в штатке держится, пока не вернут «На работе» (≠ выходной на одну разнарядку)
 }
-ABSENT_STATUSES = ("bs", "otpusk", "mezhvahta")
+ABSENT_STATUSES = ("bs", "otpusk", "mezhvahta", "dayoff")
 
 # Статус ИТР (мастера) на дату разнарядки. Ставит сам мастер, когда не выходит.
 # Порядок = порядок кнопок в мини-аппе. Держать в синхроне с ITR_STATUSES в app.js.
